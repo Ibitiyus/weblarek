@@ -6,7 +6,10 @@ export class Buyer {
     private data: IBuyer = { ...emptyBuyer };
 
     update(fields: Partial<IBuyer>): void {
-        this.data = { ...this.data, ...fields };
+        if (fields.payment !== undefined) this.data.payment = fields.payment;
+        if (fields.address !== undefined) this.data.address = fields.address;
+        if (fields.email !== undefined) this.data.email = fields.email;
+        if (fields.phone !== undefined) this.data.phone = fields.phone;
     }
 
     getData(): IBuyer {

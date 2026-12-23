@@ -14,7 +14,8 @@ import type { IProduct, IBuyer, TPayment } from './types';
 const catalog = new Catalog();
 const basket = new Basket();
 const buyer = new Buyer();
-const shop = new ShopApi(new Api(API_URL));
+const api = new Api(API_URL);
+const shop = new ShopApi(api);
 
 catalog.setItems(apiProducts.items);
 const [first, second] = catalog.getItems();
@@ -53,9 +54,7 @@ function updateBasketCounter() {
 }
 
 function openModal(view: HTMLElement) {
-    if (!modal.classList.contains('modal_active')) {
-        opener = document.activeElement as HTMLElement;
-    }
+    opener = document.activeElement as HTMLElement;
     content.replaceChildren(view);
     modal.classList.add('modal_active');
     element('.page__wrapper').inert = true;
@@ -209,6 +208,7 @@ function showForm(step: 'order' | 'contacts') {
             feedback.textContent = 'Не удалось отправить заказ. Попробуйте ещё раз.';
             submit.disabled = false;
             form.querySelectorAll('input').forEach(input => input.disabled = false);
+            form.querySelectorAll('button').forEach(button => button.disabled = false);
         } finally {
             sending = false;
         }
