@@ -52,7 +52,7 @@ Model - слой данных, отвечает за хранение и изм�
 View - слой представления, отвечает за отображение данных на странице.  
 Presenter - презентер содержит основную логику приложения и  отвечает за связь представления и данных.
 
-Обработчики DOM-событий в `src/main.ts` выполняют роль презентера: вызывают методы моделей, передают заказ в ShopApi и обновляют представление. Представление создаётся из шаблонов в index.html. При сбое загрузки приложение показывает учебный каталог и предлагает повторить запрос.
+Презентер в `src/main.ts` подписывается на события моделей и представлений через общий `EventEmitter`. Он вызывает методы моделей, передаёт заказ в `ShopApi` и обновляет представления. Представление создаётся из шаблонов в index.html. При сбое загрузки приложение показывает учебный каталог и предлагает повторить запрос.
 
 ### Базовый код
 
@@ -67,8 +67,8 @@ Presenter - презентер содержит основную логику п
 `container: HTMLElement` - поле для хранения корневого DOM элемента компонента.
 
 Методы класса:  
-`render(data?: Partial<T>): HTMLElement` - Главный метод класса. Он принимает данные, которые необходимо отобразить в интерфейсе, записывает эти данные в поля класса и возвращает ссылку на DOM-элемент. Предполагается, что в классах, которые будут наследоваться от `Component` будут реализованы сеттеры для полей с данными, которые будут вызываться в момент вызова `render` и записывать данные в необходимые DOM элементы.  
-`setImage(element: HTMLImageElement, src: string, alt?: string): void` - утилитарный метод для модификации DOM-элементов `<img>`
+- `render(data?: Partial<T>): HTMLElement` передаёт поля данных сеттерам и возвращает корневой элемент. Без аргументов возвращает тот же элемент.
+- `setImage(element: HTMLImageElement, src: string, alt?: string): void` - утилитарный метод для модификации DOM-элементов `<img>`
 
 
 #### Класс Api
@@ -108,7 +108,7 @@ Presenter - презентер содержит основную логику п
 
 ## Данные
 
-Скопируйте `.env.example` в `.env` перед запуском. Vite читает адрес сервера из `VITE_API_ORIGIN`. Откройте консоль главной страницы для просмотра результатов проверок и серверного каталога.
+Скопируйте `.env.example` в `.env` перед запуском. Vite читает адрес сервера из `VITE_API_ORIGIN`. Если сервер недоступен, приложение показывает учебный каталог с кнопкой повторной загрузки.
 
 ```ts
 export type TPayment = 'card' | 'cash';
@@ -139,11 +139,11 @@ IProduct описывает карточку товара. Цена null озн�
 
 ## Модели данных
 
-Все три конструктора вызываются без аргументов.
+Конструктор каждой модели имеет сигнатуру `constructor(events?: IEvents)` и сохраняет брокер в поле `events?: IEvents`. Экземпляры приложения используют общий брокер.
 
 ### Catalog
 
-Хранит каталог в поле `items: IProduct[]` и товар для просмотра в `selected: IProduct | null`. Исходные значения — пустой массив и null.
+Хранит каталог в поле `items: IProduct[]` и идентификатор товара для просмотра в `selectedId: string | null`. Исходные значения — пустой массив и null.
 
 - `setItems(items: IProduct[]): void` заменяет каталог.
 - `getItems(): IProduct[]` возвращает копию массива.
@@ -178,3 +178,66 @@ IProduct описывает карточку товара. Цена null озн�
 
 - `getProducts(): Promise<ProductList>` получает каталог через GET /product/.
 - `submitOrder(order: Order): Promise<OrderResult>` отправляет заказ через POST /order/ и возвращает подтверждение.
+
+## Слой представления
+
+Компоненты наследуют `Component`. Конструктор находит элементы своего блока и один раз устанавливает обработчики. `render(data)` применяет переданные свойства и возвращает корневой элемент. `render()` возвращает тот же элемент. Данные для отображения готовит презентер.
+
+### Контейнеры и модальное окно
+
+Все классы View хранят корневой элемент `container: HTMLElement` в базовом `Component`. Ниже указаны их собственные поля и параметры. Сеттеры принимают данные рендера и обновляют соответствующую разметку.
+
+| Класс и назначение | Конструктор | Поля | Программный интерфейс |
+| --- | --- | --- | --- |
+| `PageView` управляет доступностью основного блока и фокусом. | `(container: HTMLElement)` | `opener: HTMLElement \| null` | `locked: boolean` устанавливает `inert`. `rememberFocus(): void` запоминает активный элемент страницы. `restoreFocus(fallback: () => void): void` возвращает фокус или вызывает резервный обработчик. |
+| `HeaderView` отображает шапку и счётчик. | `(container: HTMLElement, events: IEvents)` | `counter: HTMLElement`, `basketButton: HTMLButtonElement` | `count: number` выводит число товаров. `focusBasket(): void` возвращает фокус на кнопку корзины. |
+| `GalleryView` выводит каталог. | `(container: HTMLElement, events: IEvents)` | `retryButton: HTMLButtonElement` | `cards: HTMLElement[]` заменяет карточки. `fallback: boolean` управляет кнопкой повторной загрузки. |
+| `BasketView` выводит состав и сумму корзины. | `(container: HTMLElement, events: IEvents)` | `list: HTMLElement`, `emptyMessage: HTMLLIElement`, `totalElement: HTMLElement`, `checkout: HTMLButtonElement` | `rows: HTMLElement[]` заменяет список или показывает «Корзина пуста». `total: number` выводит сумму. `canCheckout: boolean` управляет кнопкой оформления. |
+| `SuccessView` выводит подтверждение заказа. | `(container: HTMLElement, events: IEvents)` | `description: HTMLElement`, `closeButton: HTMLButtonElement` | `total: number` выводит списанную сумму из ответа сервера. |
+| `ModalView` показывает произвольное содержимое в модальном окне. | `(container: HTMLElement, events: IEvents)` | `contentElement: HTMLElement`, `closeButton: HTMLButtonElement` | `content: HTMLElement \| null` заменяет содержимое, переключает `modal_active` и при открытии переводит фокус на крестик. Класс не имеет наследников. |
+
+### Карточки
+
+| Класс и назначение | Конструктор | Поля | Программный интерфейс |
+| --- | --- | --- | --- |
+| `CardView<T extends CardData>` содержит общую разметку названия и цены. | `protected (container: HTMLElement)` | `titleElement: HTMLElement`, `priceElement: HTMLElement` | `title: string` выводит название. `price: number \| null` выводит цену или «Бесценно». |
+| `ProductCardView<T extends ProductCardData>` расширяет `CardView` для карточек с изображениями. | `protected (container: HTMLElement)` | `categoryElement: HTMLElement`, `imageElement: HTMLImageElement` | `category: string` выводит название категории и применяет класс из `categoryMap`. `image: string` устанавливает URL изображения. |
+| `CatalogCardView` отображает `#card-catalog` и уведомляет о выборе товара. | `(container: HTMLElement, onSelect: () => void)` | Поля унаследованы от `ProductCardView`. | `render(data?: Partial<ProductCardData>): HTMLElement` применяет данные каталога. |
+| `PreviewCardView` отображает `#card-preview` с деталями товара. | `(container: HTMLElement, events: IEvents)` | `descriptionElement: HTMLElement`, `button: HTMLButtonElement` | `description: string` выводит описание. `action: PreviewAction` задаёт событие кнопки или отключает её. `buttonText: string` задаёт подпись. |
+| `BasketCardView` отображает позицию `#card-basket`. | `(container: HTMLElement, onRemove: () => void)` | `indexElement: HTMLElement`, `removeButton: HTMLButtonElement` | `index: number` отображает порядковый номер позиции. Название и цена берутся из `CardView`. |
+
+### Формы
+
+| Класс и назначение | Конструктор | Поля | Программный интерфейс |
+| --- | --- | --- | --- |
+| `FormView<T extends FormState>` обрабатывает отправку и общие состояния форм. | `protected (container: HTMLFormElement, onSubmit: () => void)` | `submitButton: HTMLButtonElement`, `errors: HTMLElement`, `inputs: HTMLInputElement[]` | `error: string` выводит сообщение. `valid: boolean` управляет доступностью кнопки отправки. `busy: boolean` блокирует ввод и отмечает форму занятой. |
+| `OrderFormView` отображает адрес и способ оплаты в `#order`. | `(container: HTMLFormElement, events: IEvents)` | `addressInput: HTMLInputElement`, `paymentButtons: Record<TPayment, HTMLButtonElement>` | `address: string` заполняет адрес. `payment: IBuyer['payment']` применяет класс `button_alt-active` к выбранной кнопке. |
+| `ContactsFormView` отображает контакты в `#contacts`. | `(container: HTMLFormElement, events: IEvents)` | `emailInput: HTMLInputElement`, `phoneInput: HTMLInputElement` | `email: string` и `phone: string` заполняют поля формы. |
+
+Типы рендера хранятся в `src/types/index.ts`. `CardData`, `ProductCardData`, `PreviewData` и `BasketCardData` описывают данные карточек. `OrderFormData` и `ContactsFormData` добавляют поля покупателя к общему `FormState`. `PageData`, `HeaderData`, `GalleryData`, `BasketViewData`, `SuccessData` и `ModalData` задают свойства соответствующих контейнеров. `ProductEvent` передаёт идентификатор товара. `ModalScreen` обозначает содержимое открытого окна.
+
+## События
+
+| Событие | Источник и назначение |
+| --- | --- |
+| `catalog:changed` | `Catalog` заменил список. Презентер собирает карточки и обновляет галерею. |
+| `catalog:selection-changed` | `Catalog` изменил выбранный товар. Презентер показывает карточку или закрывает просмотр при снятии выбора. |
+| `basket:changed` | `Basket` изменил состав. Презентер обновляет счётчик и открытую корзину. |
+| `buyer:changed` | `Buyer` обновил или очистил данные. Презентер обновляет значения, ошибки и доступность кнопок форм. |
+| `catalog:retry` | Кнопка повторной загрузки. Презентер запрашивает каталог. |
+| `product:select` | Клик по карточке каталога. Передаёт `{ id }` выбранного товара. |
+| `product:buy` | «Купить» в открытой карточке. Презентер добавляет выбранный товар и закрывает просмотр. |
+| `product:remove` | «Удалить из корзины» в открытой карточке. Презентер удаляет выбранный товар и закрывает просмотр. |
+| `basket:open` | Кнопка в шапке. Презентер открывает корзину. |
+| `basket:remove` | Кнопка удаления в корзине. Передаёт `{ id }` товара. |
+| `checkout:open` | «Оформить». Презентер открывает форму адреса и оплаты. |
+| `buyer:input` | Ввод в форму или выбор оплаты. Передаёт изменённые поля как `Partial<IBuyer>`. |
+| `checkout:next` | «Далее». После проверки первого шага презентер открывает форму контактов. |
+| `checkout:submit` | «Оплатить». После проверки данных презентер отправляет заказ. |
+| `modal:close` | Фон, крестик, Escape или кнопка подтверждения. Презентер закрывает окно и восстанавливает фокус. |
+
+## Презентер
+
+Один презентер в `src/main.ts` создаёт модели и представления, связывает их через общий брокер и запускает загрузку каталога. При недоступном API он сохраняет учебные товары в модели, чтобы сработало то же обновление галереи.
+
+Обработчики пользовательских событий открывают нужное окно или вызывают методы моделей. После изменения данных представления получают новые значения из обработчиков событий моделей. Презентер собирает заказ из данных покупателя, идентификаторов товаров и суммы корзины. Пока запрос выполняется, повторная отправка блокируется. При успехе презентер очищает модели и открывает подтверждение. При ошибке данные сохраняются для повтора.

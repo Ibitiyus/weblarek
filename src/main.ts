@@ -1,245 +1,211 @@
 import './scss/styles.scss';
 
-import { Catalog } from './components/Models/Catalog';
+import { ShopApi } from './components/api/ShopApi';
+import { Api } from './components/base/Api';
+import { EventEmitter } from './components/base/Events';
 import { Basket } from './components/Models/Basket';
 import { Buyer } from './components/Models/Buyer';
-import { Api } from './components/base/Api';
-import { ShopApi } from './components/api/ShopApi';
+import { Catalog } from './components/Models/Catalog';
+import { BasketCardView, CatalogCardView, PreviewCardView } from './components/View/Cards';
+import { ContactsFormView, OrderFormView } from './components/View/Forms';
+import { ModalView } from './components/View/Modal';
+import { BasketView, GalleryView, HeaderView, PageView, SuccessView } from './components/View/Page';
+import type { IBuyer, IProduct, ModalScreen, OrderResult, ProductEvent } from './types';
+import { API_URL, CDN_URL } from './utils/constants';
 import { apiProducts } from './utils/data';
-import { API_URL, CDN_URL, categoryMap } from './utils/constants';
+import { cloneTemplate, ensureElement } from './utils/utils';
 
-import { cloneTemplate, ensureElement as element } from './utils/utils';
-import type { IProduct, IBuyer, TPayment } from './types';
+const events = new EventEmitter();
+const catalog = new Catalog(events);
+const basket = new Basket(events);
+const buyer = new Buyer(events);
+const shop = new ShopApi(new Api(API_URL));
 
-const catalog = new Catalog();
-const basket = new Basket();
-const buyer = new Buyer();
-const api = new Api(API_URL);
-const shop = new ShopApi(api);
+const header = new HeaderView(ensureElement('.header'), events);
+const gallery = new GalleryView(ensureElement('.gallery'), events);
+const page = new PageView(ensureElement('.page__wrapper'));
+const modal = new ModalView(ensureElement('#modal-container'), events);
+const catalogCardTemplate = ensureElement<HTMLTemplateElement>('#card-catalog');
+const basketCardTemplate = ensureElement<HTMLTemplateElement>('#card-basket');
+const preview = new PreviewCardView(cloneTemplate('#card-preview'), events);
+const basketView = new BasketView(cloneTemplate('#basket'), events);
+const orderForm = new OrderFormView(cloneTemplate<HTMLFormElement>('#order'), events);
+const contactsForm = new ContactsFormView(cloneTemplate<HTMLFormElement>('#contacts'), events);
+const success = new SuccessView(cloneTemplate('#success'), events);
 
-catalog.setItems(apiProducts.items);
-const [first, second] = catalog.getItems();
-console.log('Учебный каталог', catalog.getItems());
-console.log('Поиск по идентификатору', catalog.findById(first.id));
-catalog.select(first);
-console.log('Товар для просмотра', catalog.getSelected());
-catalog.select(null);
-
-basket.add(first);
-basket.add(first);
-basket.add(second);
-console.log('Товары после повторного добавления', basket.getItems());
-console.log('Количество и сумма', basket.getCount(), basket.getTotal());
-basket.remove(first);
-console.log('Удалённый товар ещё в корзине?', basket.has(first.id));
-basket.clear();
-console.log('После очистки корзины', basket.getItems());
-
-buyer.update({ payment: 'card', address: 'Учебная улица, 1' });
-console.log('Ошибки до ввода контактов', buyer.validate());
-buyer.update({ email: 'buyer@example.org', phone: '+70000000000' });
-console.log('Заполненные данные и ошибки', buyer.getData(), buyer.validate());
-buyer.clear();
-console.log('После очистки покупателя', buyer.getData(), buyer.validate());
-
-const gallery = element('.gallery');
-const modal = element('#modal-container');
-const content = element('.modal__content', modal);
-const counter = element('.header__basket-counter');
+let screen: ModalScreen | null = null;
 let sending = false;
-let opener: HTMLElement | null = null;
+let orderError = '';
+let loadingCatalog = false;
+let fallbackCatalog = false;
 
-function updateBasketCounter() {
-    counter.textContent = String(basket.getCount());
-}
-
-function openModal(view: HTMLElement) {
-    opener = document.activeElement as HTMLElement;
-    content.replaceChildren(view);
-    modal.classList.add('modal_active');
-    element('.page__wrapper').inert = true;
-    element('.modal__close', modal).focus();
+function openModal(next: ModalScreen, content: HTMLElement) {
+    if (!screen) page.rememberFocus();
+    page.render({ locked: true });
+    screen = next;
+    modal.render({ content });
 }
 
 function closeModal() {
-    modal.classList.remove('modal_active');
-    element('.page__wrapper').inert = false;
+    if (!screen) return;
+    screen = null;
+    modal.render({ content: null });
     catalog.select(null);
-    opener?.focus();
+    page.render({ locked: false });
+    page.restoreFocus(() => header.focusBasket());
 }
 
-element('.modal__close', modal).onclick = closeModal;
-modal.onclick = event => {
-    if (event.target === modal) closeModal();
-};
-document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && modal.classList.contains('modal_active')) closeModal();
-});
-
-function formatPrice(value: number | null) {
-    return value === null ? 'Бесценно' : value + ' синапсов';
-}
-
-function createCard(template: string, product: IProduct) {
-    const view = cloneTemplate(template);
-    element('.card__title', view).textContent = product.title;
-    element('.card__price', view).textContent = formatPrice(product.price);
-    return view;
-}
-
-function createProductCard(template: string, product: IProduct) {
-    const view = createCard(template, product);
-    const category = element('.card__category', view);
-    category.textContent = product.category;
-    category.className = 'card__category ' + (categoryMap[product.category as keyof typeof categoryMap] ?? categoryMap.другое);
-    const image = element<HTMLImageElement>('.card__image', view);
-    const placeholder = image.src;
-    image.onerror = () => {
-        image.onerror = null;
-        image.src = placeholder;
+function productCardData(product: IProduct) {
+    return {
+        title: product.title,
+        price: product.price,
+        category: product.category,
+        image: `${CDN_URL}/${product.image.replace(/^\/+/, '')}`,
     };
-    image.src = CDN_URL + '/' + product.image.replace(/^\/+/, '');
-    return view;
 }
 
-function showProduct(product: IProduct) {
-    catalog.select(product);
-    const view = createProductCard('#card-preview', product);
-    element('.card__text', view).textContent = product.description;
-    const button = element<HTMLButtonElement>('.card__button', view);
-    button.disabled = product.price === null || sending;
-    button.textContent = product.price === null ? 'Недоступно' : basket.has(product.id) ? 'Удалить из корзины' : 'Купить';
-    button.onclick = () => {
-        if (basket.has(product.id)) basket.remove(product);
-        else basket.add(product);
-        updateBasketCounter();
-        closeModal();
-    };
-    openModal(view);
+function renderBasket() {
+    const rows = basket.getItems().map((product, index) => {
+        const card = new BasketCardView(
+            cloneTemplate(basketCardTemplate), events.trigger('basket:remove', { id: product.id }),
+        );
+        return card.render({ title: product.title, price: product.price, index: index + 1 });
+    });
+    return basketView.render({ rows, total: basket.getTotal(), canCheckout: rows.length > 0 });
 }
 
-function showBasket() {
-    const view = cloneTemplate('#basket');
-    const list = element('.basket__list', view);
-    list.replaceChildren(...basket.getItems().map((product, index) => {
-        const row = createCard('#card-basket', product);
-        element('.basket__item-index', row).textContent = String(index + 1);
-        const remove = element<HTMLButtonElement>('.basket__item-delete', row);
-        remove.disabled = sending;
-        remove.onclick = () => {
-            basket.remove(product);
-            updateBasketCounter();
-            showBasket();
-        };
-        return row;
-    }));
-    if (!basket.getCount()) {
-        const empty = document.createElement('li');
-        empty.textContent = 'Корзина пуста';
-        list.append(empty);
-    }
-    element('.basket__price', view).textContent = formatPrice(basket.getTotal());
-    const checkout = element<HTMLButtonElement>('.basket__button', view);
-    checkout.disabled = !basket.getCount() || sending;
-    checkout.onclick = () => showForm('order');
-    openModal(view);
-}
-element('.header__basket').onclick = showBasket;
-
-function showForm(step: 'order' | 'contacts') {
-    const form = cloneTemplate<HTMLFormElement>('#' + step);
-    const submit = element<HTMLButtonElement>('[type=submit]', form);
-    const feedback = element('.form__errors', form);
-    feedback.setAttribute('aria-live', 'polite');
-    const fields: (keyof IBuyer)[] = step === 'order' ? ['payment', 'address'] : ['email', 'phone'];
-    function refresh() {
-        const errors = buyer.validate();
-        const messages = fields.map(field => errors[field]).filter(Boolean);
-        feedback.textContent = messages.join('. ');
-        submit.disabled = sending || messages.length > 0;
-    }
-    for (const input of form.querySelectorAll('input')) {
-        input.value = buyer.getData()[input.name as keyof IBuyer];
-        input.oninput = () => {
-            buyer.update({ [input.name]: input.value });
-            refresh();
-        };
-    }
-    const choices = form.querySelectorAll<HTMLButtonElement>('.button_alt');
-    function displayPayment() {
-        for (const choice of choices) {
-            const active = buyer.getData().payment === choice.name;
-            choice.classList.toggle('button_alt-active', active);
-            choice.setAttribute('aria-pressed', String(active));
-        }
-    }
-    for (const choice of choices) {
-        choice.onclick = () => {
-            buyer.update({ payment: choice.name as TPayment });
-            displayPayment();
-            refresh();
-        };
-    }
-    displayPayment();
-    refresh();
-    form.onsubmit = async event => {
-        event.preventDefault();
-        if (submit.disabled || sending) return;
-        if (step === 'order') return showForm('contacts');
-        const data = buyer.getData();
-        if (!data.payment || Object.keys(buyer.validate()).length || !basket.getCount()) return;
-        sending = true;
-        submit.disabled = true;
-        form.querySelectorAll('input').forEach(input => input.disabled = true);
-        try {
-            const receipt = await shop.submitOrder({
-                ...data, payment: data.payment, total: basket.getTotal(),
-                items: basket.getItems().map(product => product.id)
-            });
-            basket.clear();
-            buyer.clear();
-            updateBasketCounter();
-            const success = cloneTemplate('#success');
-            element('.order-success__description', success).textContent = 'Списано ' + formatPrice(receipt.total);
-            element('.order-success__close', success).onclick = closeModal;
-            openModal(success);
-        } catch {
-            openModal(form);
-            feedback.textContent = 'Не удалось отправить заказ. Попробуйте ещё раз.';
-            submit.disabled = false;
-            form.querySelectorAll('input').forEach(input => input.disabled = false);
-            form.querySelectorAll('button').forEach(button => button.disabled = false);
-        } finally {
-            sending = false;
-        }
-    };
-    openModal(form);
-}
-
-function renderCatalog() {
-    gallery.replaceChildren(...catalog.getItems().map(product => {
-        const view = createProductCard('#card-catalog', product);
-        view.onclick = () => showProduct(product);
-        return view;
-    }));
+function renderCheckoutForms() {
+    const { payment, address, email, phone } = buyer.getData();
+    const errors = buyer.validate();
+    const orderErrors = [errors.payment, errors.address].filter(Boolean).join('. ');
+    const contactsErrors = [errors.email, errors.phone].filter(Boolean).join('. ');
+    orderForm.render({ payment, address, error: orderErrors, valid: !orderErrors });
+    contactsForm.render({
+        email,
+        phone,
+        error: contactsErrors || orderError,
+        valid: !contactsErrors && !sending,
+        busy: sending,
+    });
 }
 
 async function loadCatalog() {
+    if (loadingCatalog) return;
+    loadingCatalog = true;
     try {
-        const { items } = await shop.getProducts();
-        catalog.setItems(items);
-        console.log('Каталог с сервера', catalog.getItems());
-        renderCatalog();
-    } catch {
-        renderCatalog();
-        const retry = document.createElement('button');
-        retry.className = 'button';
-        retry.textContent = 'Показан учебный каталог. Повторить загрузку';
-        retry.onclick = () => {
-            retry.disabled = true;
-            void loadCatalog();
-        };
-        gallery.prepend(retry);
+        const response = await shop.getProducts().catch(() => null);
+        fallbackCatalog = response === null;
+        catalog.setItems((response ?? apiProducts).items);
+    } finally {
+        loadingCatalog = false;
     }
 }
+
+function finishProductAction(action: (product: IProduct) => void) {
+    const product = catalog.getSelected();
+    if (screen !== 'product' || !product || product.price === null || sending) return;
+    action(product);
+    catalog.select(null);
+}
+
+events.on('catalog:retry', loadCatalog);
+events.on('catalog:changed', () => {
+    const cards = catalog.getItems().map(product => {
+        const card = new CatalogCardView(
+            cloneTemplate(catalogCardTemplate), events.trigger('product:select', { id: product.id }),
+        );
+        return card.render(productCardData(product));
+    });
+    gallery.render({ cards, fallback: fallbackCatalog });
+});
+
+events.on<ProductEvent>('product:select', ({ id }) => {
+    if (sending) return;
+    const product = catalog.findById(id);
+    if (product) catalog.select(product);
+});
+
+events.on('catalog:selection-changed', () => {
+    const product = catalog.getSelected();
+    if (!product) {
+        if (screen === 'product') closeModal();
+        return;
+    }
+    const inBasket = basket.has(product.id);
+    openModal('product', preview.render({
+        ...productCardData(product),
+        description: product.description,
+        action: product.price === null ? '' : inBasket ? 'product:remove' : 'product:buy',
+        buttonText: product.price === null ? 'Недоступно' : inBasket ? 'Удалить из корзины' : 'Купить',
+    }));
+});
+
+events.on('product:buy', () => finishProductAction(product => basket.add(product)));
+events.on('product:remove', () => finishProductAction(product => basket.remove(product)));
+events.on('modal:close', closeModal);
+
+events.on('basket:open', () => {
+    if (!sending) openModal('basket', renderBasket());
+});
+
+events.on<ProductEvent>('basket:remove', ({ id }) => {
+    if (screen !== 'basket' || sending) return;
+    const product = basket.getItems().find(item => item.id === id);
+    if (product) basket.remove(product);
+});
+
+events.on('basket:changed', () => {
+    header.render({ count: basket.getCount() });
+    if (screen === 'basket') renderBasket();
+});
+
+events.on('checkout:open', () => {
+    if (screen !== 'basket' || !basket.getCount() || sending) return;
+    orderError = '';
+    renderCheckoutForms();
+    openModal('order', orderForm.render());
+});
+
+events.on<Partial<IBuyer>>('buyer:input', fields => {
+    if (sending || (screen !== 'order' && screen !== 'contacts')) return;
+    orderError = '';
+    buyer.update(fields);
+});
+events.on('buyer:changed', renderCheckoutForms);
+
+events.on('checkout:next', () => {
+    const { payment, address } = buyer.validate();
+    if (screen === 'order' && !payment && !address) {
+        openModal('contacts', contactsForm.render());
+    }
+});
+
+events.on('checkout:submit', async () => {
+    const data = buyer.getData();
+    if (screen !== 'contacts' || sending || !data.payment ||
+        Object.keys(buyer.validate()).length || !basket.getCount()) return;
+
+    sending = true;
+    orderError = '';
+    renderCheckoutForms();
+    let receipt: OrderResult;
+    try {
+        receipt = await shop.submitOrder({
+            ...data,
+            payment: data.payment,
+            total: basket.getTotal(),
+            items: basket.getItems().map(product => product.id),
+        });
+    } catch {
+        sending = false;
+        orderError = 'Не удалось отправить заказ. Попробуйте ещё раз.';
+        renderCheckoutForms();
+        return;
+    }
+    sending = false;
+    basket.clear();
+    buyer.clear();
+    openModal('success', success.render({ total: receipt.total }));
+});
+
 void loadCatalog();

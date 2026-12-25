@@ -13,13 +13,9 @@
     overflow-y: auto;
   }
   
-  &__list:not(:has(> *))::before {
-    content: 'Корзина пуста';
-    opacity: 0.3;
-    display: block;
-    text-align: left;
-    font-style: regular;
-    font-weight: 400;
+  &__empty {
+    list-style: none;
+    opacity: 0.6;
   }
 
   &__item {

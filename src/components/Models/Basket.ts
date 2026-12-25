@@ -1,7 +1,10 @@
+import type { IEvents } from '../base/Events';
 import type { IProduct } from '../../types';
 
 export class Basket {
     private items: IProduct[] = [];
+
+    constructor(private readonly events?: IEvents) {}
 
     getItems(): IProduct[] {
         return [...this.items];
@@ -14,15 +17,20 @@ export class Basket {
     add(product: IProduct): void {
         if (product.price !== null && !this.has(product.id)) {
             this.items.push(product);
+            this.events?.emit('basket:changed');
         }
     }
 
     remove(product: IProduct): void {
+        if (!this.has(product.id)) return;
         this.items = this.items.filter(item => item.id !== product.id);
+        this.events?.emit('basket:changed');
     }
 
     clear(): void {
+        if (!this.items.length) return;
         this.items = [];
+        this.events?.emit('basket:changed');
     }
 
     getTotal(): number {
